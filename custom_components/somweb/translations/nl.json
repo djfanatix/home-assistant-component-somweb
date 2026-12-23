@@ -1,0 +1,17 @@
+{
+    "options": {
+        "step": {
+            "init": {
+                "title": "Opties",
+                "data": {
+                    "scan_interval": "Polling-interval (seconden)",
+                    "confirm_open": "'Open' dubbel controleren"
+                },
+                "data_description": {
+                    "scan_interval": "Hoe vaak de poortstatus wordt gelezen. Lager is sneller, maar belast de SOMweb meer.",
+                    "confirm_open": "Vraag de status na een halve seconde opnieuw voor de poort als open wordt gemeld. Filtert losse foute metingen."
+                }
+            }
+        }
+    }
+}

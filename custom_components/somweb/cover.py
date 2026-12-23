@@ -1,7 +1,8 @@
 """SOMweb (for Sommer garage doors) integration."""
 from __future__ import annotations
 
-from datetime import timedelta
+import asyncio
+from datetime import datetime, timedelta
 import logging
 
 from somweb import Door, DoorStatusType, SomwebClient
@@ -9,22 +10,26 @@ import voluptuous as vol
 
 from homeassistant.components.cover import (
     PLATFORM_SCHEMA,
-    SUPPORT_CLOSE,
-    SUPPORT_OPEN,
+    CoverEntityFeature,
     CoverDeviceClass,
     CoverEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ID, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_ID, CONF_PASSWORD, CONF_SCAN_INTERVAL, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 
-from .const import DOMAIN, SCAN_INTERVAL_SECONDS
+from .const import (
+    CONF_CONFIRM_OPEN,
+    CONFIRM_OPEN_DELAY_SECONDS,
+    DEFAULT_CONFIRM_OPEN,
+    DEFAULT_SCAN_INTERVAL_SECONDS,
+    DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
-
-SCAN_INTERVAL = timedelta(seconds=SCAN_INTERVAL_SECONDS)
 
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
     {
@@ -45,18 +50,36 @@ async def async_setup_entry(
     somweb_client: SomwebClient = hass.data[DOMAIN][config_entry.entry_id]
     door_list = somweb_client.get_doors()
 
-    entities = [SomwebDoor(somweb_client, door) for door in door_list]
+    scan_interval = timedelta(
+        seconds=config_entry.options.get(
+            CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS
+        )
+    )
+    confirm_open = config_entry.options.get(CONF_CONFIRM_OPEN, DEFAULT_CONFIRM_OPEN)
+    entities = [
+        SomwebDoor(somweb_client, door, scan_interval, confirm_open)
+        for door in door_list
+    ]
 
     door_count = len(entities)
     _LOGGER.debug("Found %d door%s", door_count, "s" if door_count > 1 else "")
-    async_add_entities(entities)
+    async_add_entities(entities, update_before_add=True)
     return
 
 
 class SomwebDoor(CoverEntity):
     """Representation of a SOMweb Garage Door (or barrier)."""
 
-    def __init__(self, client: SomwebClient, door: Door) -> None:
+    # Polled by our own timer, as the interval is an option of the config entry
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        client: SomwebClient,
+        door: Door,
+        scan_interval: timedelta,
+        confirm_open: bool,
+    ) -> None:
         """Initialize SOMweb Door Entity.
 
         :param client: Client to access the SOMweb device
@@ -65,6 +88,9 @@ class SomwebDoor(CoverEntity):
         :type door: Door
         """
         self._client: SomwebClient = client
+        self._scan_interval = scan_interval
+        self._confirm_open = confirm_open
+        self._polling = False
         self._id: int = door.id
         self._name: str = door.name
         self._state: DoorStatusType = DoorStatusType.UNKNOWN
@@ -73,6 +99,28 @@ class SomwebDoor(CoverEntity):
         self._unique_id: str = f"{client.udi}_{door.id}"
         self._available: bool = True
         self._id_in_log = f"'{self._name} ({client.udi}_{door.id})'"
+
+    async def async_added_to_hass(self) -> None:
+        """Start polling."""
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass,
+                self._async_poll,
+                self._scan_interval,
+                cancel_on_shutdown=True,
+            )
+        )
+
+    async def _async_poll(self, _now: datetime) -> None:
+        """Poll the door, unless the previous poll is still running."""
+        if self._polling:
+            return
+        self._polling = True
+        try:
+            await self.async_update()
+            self.async_write_ha_state()
+        finally:
+            self._polling = False
 
     @property
     def unique_id(self) -> str:
@@ -125,7 +173,7 @@ class SomwebDoor(CoverEntity):
     @property
     def supported_features(self) -> int:
         """Return supported features."""
-        return SUPPORT_OPEN | SUPPORT_CLOSE
+        return CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
 
     async def async_open_cover(self, **kwargs) -> None:  # type: ignore
         """Open the cover."""
@@ -144,7 +192,21 @@ class SomwebDoor(CoverEntity):
     async def __async_refresh_state(self) -> bool:
         """Refresh cover state."""
         try:
-            self._state = await self._client.get_door_status(self._id)
+            state = await self._client.get_door_status(self._id)
+            if (
+                self._confirm_open
+                and state == DoorStatusType.OPEN
+                and self._state == DoorStatusType.CLOSED
+            ):
+                # Any "FAIL" answer is read as open, so ask again right away
+                # instead of trusting a single answer.
+                await asyncio.sleep(CONFIRM_OPEN_DELAY_SECONDS)
+                state = await self._client.get_door_status(self._id)
+                if state == DoorStatusType.CLOSED:
+                    _LOGGER.warning(
+                        "Ignored a single 'open' answer for cover %s", self._id_in_log
+                    )
+            self._state = state
             _LOGGER.debug(
                 "Current state of cover %s is '%s'", self._id_in_log, self._state.name
             )
