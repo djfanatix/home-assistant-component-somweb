@@ -196,7 +196,7 @@ class SomwebDoor(CoverEntity):
             if (
                 self._confirm_open
                 and state == DoorStatusType.OPEN
-                and self._state == DoorStatusType.CLOSED
+                and self._state != DoorStatusType.OPEN
             ):
                 # Any "FAIL" answer is read as open, so ask again right away
                 # instead of trusting a single answer.

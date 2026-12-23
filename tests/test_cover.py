@@ -100,3 +100,14 @@ async def test_moving(hass, svc, moving, begin, end):
     await t
     assert st(hass) == {S.OPEN: "open", S.CLOSED: "closed"}[end]
     p.stop()
+
+
+async def test_glitch_after_unavailable_ignored(hass):
+    e, c, p = await setup(hass)
+    c.get_door_status.return_value = S.UNKNOWN
+    await tick(hass, 2.6)
+    assert st(hass) == "unavailable"
+    c.get_door_status.side_effect = [S.OPEN, S.CLOSED]
+    await tick(hass, 5.2)
+    assert st(hass) == "closed"
+    p.stop()
