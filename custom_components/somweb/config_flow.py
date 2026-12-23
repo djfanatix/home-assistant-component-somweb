@@ -10,13 +10,23 @@ from somweb import SomwebClient
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.const import CONF_BASE, CONF_ID, CONF_PASSWORD, CONF_USERNAME, CONF_URL, CONF_MODE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_BASE, CONF_ID, CONF_PASSWORD, CONF_USERNAME, CONF_URL, CONF_MODE, CONF_SCAN_INTERVAL
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import aiohttp_client, selector
 
-from .const import DOMAIN, MODE_CLOUD, MODE_LOCAL, MODE_TRANSLATION_KEY
+from .const import (
+    CONF_CONFIRM_OPEN,
+    DEFAULT_CONFIRM_OPEN,
+    DEFAULT_SCAN_INTERVAL_SECONDS,
+    DOMAIN,
+    MAX_SCAN_INTERVAL_SECONDS,
+    MIN_SCAN_INTERVAL_SECONDS,
+    MODE_CLOUD,
+    MODE_LOCAL,
+    MODE_TRANSLATION_KEY,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +115,14 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> config_entries.OptionsFlow:
+        """Return the options flow."""
+        return SomwebOptionsFlow()
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -152,6 +170,42 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     #         step_id="user",
     #         data_schema=STEP_USER_DATA_SCHEMA,
     #     )
+
+class SomwebOptionsFlow(config_entries.OptionsFlow):
+    """Handle SOMweb options."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        options = self.config_entry.options
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_SCAN_INTERVAL,
+                        default=options.get(
+                            CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS
+                        ),
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(
+                            min=MIN_SCAN_INTERVAL_SECONDS,
+                            max=MAX_SCAN_INTERVAL_SECONDS,
+                        ),
+                    ),
+                    vol.Required(
+                        CONF_CONFIRM_OPEN,
+                        default=options.get(CONF_CONFIRM_OPEN, DEFAULT_CONFIRM_OPEN),
+                    ): bool,
+                }
+            ),
+        )
+
 
 class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""

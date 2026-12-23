@@ -34,5 +34,20 @@
                 "cloud": "Cloud"
             }
         }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Options",
+                "data": {
+                    "scan_interval": "Polling interval (seconds)",
+                    "confirm_open": "Check 'open' twice"
+                },
+                "data_description": {
+                    "scan_interval": "How often the door status is read. Lower is faster but loads the SOMweb device more.",
+                    "confirm_open": "Ask again after half a second before reporting the door as open. Filters out single wrong readings."
+                }
+            }
+        }
     }
 }

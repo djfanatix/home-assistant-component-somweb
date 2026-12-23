@@ -1,7 +1,4 @@
 {
     "name": "SOMweb (for Sommer garage doors)",
-    "filename": "somweb.zip",
-    "hide_default_branch": true,
-    "render_readme": false,
-    "zip_release": true
+    "render_readme": false
 }
